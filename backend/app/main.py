@@ -1,53 +1,65 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+"""FastAPI application entry point."""
+from __future__ import annotations
+
+import logging
 from contextlib import asynccontextmanager
 
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
 from app.config import get_settings
-from app.routers import chat, upload, segment, generate
+from app.logging_setup import configure_logging
+from app.routers import assets, chat, edit, generate, segment
+
+log = logging.getLogger("app")
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Application lifespan handler for startup/shutdown events."""
-    print("🚀 AI Image Studio Backend starting...")
+async def lifespan(_: FastAPI):
     settings = get_settings()
-    print(f"   Target image size: {settings.target_image_size}x{settings.target_image_size}")
-    print(f"   Debug mode: {settings.debug}")
+    configure_logging(debug=settings.debug)
+    log.info("AI Image Studio API starting")
+    log.info("  storage = %s", settings.storage_dir)
+    log.info("  max edge = %d, inpaint size = %d", settings.max_edge, settings.inpaint_size)
+    log.info(
+        "  keys: gemini=%s groq=%s hf=%s fal=%s",
+        bool(settings.gemini_api_key),
+        bool(settings.groq_api_key),
+        bool(settings.hf_api_key),
+        bool(settings.fal_key),
+    )
     yield
-    print("👋 AI Image Studio Backend shutting down...")
+    log.info("AI Image Studio API shutting down")
 
 
 app = FastAPI(
     title="AI Image Studio API",
-    description="Backend API for conversational image generation and editing",
-    version="0.1.0",
+    version="1.0.0",
+    description="Conversational image generation and editing",
     lifespan=lifespan,
 )
 
-settings = get_settings()
+_settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=_settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.include_router(chat.router, prefix="/api", tags=["chat"])
-app.include_router(upload.router, prefix="/api", tags=["upload"])
-app.include_router(segment.router, prefix="/api", tags=["segment"])
-app.include_router(generate.router, prefix="/api", tags=["generate"])
+app.include_router(assets.router, tags=["assets"])
+app.include_router(generate.router, tags=["generate"])
+app.include_router(segment.router, tags=["segment"])
+app.include_router(edit.router, tags=["edit"])
+app.include_router(chat.router, tags=["chat"])
 
 
 @app.get("/")
 async def root():
-    return {
-        "name": "AI Image Studio API",
-        "version": "0.1.0",
-        "status": "running",
-    }
+    return {"name": "AI Image Studio API", "version": app.version, "status": "ok"}
 
 
 @app.get("/health")
-async def health_check():
+async def health():
     return {"status": "healthy"}

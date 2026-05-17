@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""
-Run script for the AI Image Studio backend.
-"""
+"""Convenience launcher for the AI Image Studio backend."""
+from __future__ import annotations
+
 import uvicorn
+
 from app.config import get_settings
 
 
-def main():
-    settings = get_settings()
+def main() -> None:
+    s = get_settings()
     uvicorn.run(
         "app.main:app",
-        host=settings.host,
-        port=settings.port,
-        reload=settings.debug,
+        host=s.host,
+        port=s.port,
+        reload=s.debug,
+        log_level="info",
     )
 
 
