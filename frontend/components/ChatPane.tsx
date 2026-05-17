@@ -1,316 +1,197 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Send, ImagePlus, Loader2 } from "lucide-react";
-import { useStore } from "@/store/useStore";
-import { MessageBubble } from "./MessageBubble";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, Send, Sparkles } from "lucide-react";
 import { clsx } from "clsx";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { useCurrentAsset, useStore } from "@/store/useStore";
+import { runChatTurn, uploadAndUse } from "@/lib/orchestrator";
+import { MessageBubble } from "./MessageBubble";
+
+const SUGGESTIONS_NEW = [
+  "A cozy cabin in a snowy pine forest at sunset",
+  "An astronaut floating in a galaxy of jellyfish",
+  "A cyberpunk cat on a neon Tokyo street",
+];
+
+const SUGGESTIONS_EDIT = [
+  "Make it night with neon lighting",
+  "Turn the background into a beach",
+  "Replace it with a watercolor painting",
+];
 
 export function ChatPane() {
+  const messages = useStore((s) => s.messages);
+  const isBusy = useStore((s) => s.isBusy);
+  const asset = useCurrentAsset();
+  const selection = useStore((s) => s.selection);
+
   const [input, setInput] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const {
-    messages,
-    currentImage,
-    activeMask,
-    addMessage,
-    updateMessage,
-    setCurrentImage,
-    setActiveMask,
-    setLoading,
-    isLoading,
-  } = useStore();
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
   useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${Math.min(
-        textareaRef.current.scrollHeight,
-        120
-      )}px`;
-    }
+    if (!textareaRef.current) return;
+    textareaRef.current.style.height = "auto";
+    textareaRef.current.style.height = `${Math.min(
+      textareaRef.current.scrollHeight,
+      140,
+    )}px`;
   }, [input]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || isSubmitting) return;
-
-    const userMessage = input.trim();
+  const submit = async (text?: string) => {
+    const message = (text ?? input).trim();
+    if (!message || isBusy) return;
     setInput("");
-    setIsSubmitting(true);
-    setLoading(true);
-
-    addMessage({
-      role: "user",
-      type: "text",
-      content: userMessage,
-    });
-
-    const loadingMsgId = Math.random().toString(36).substring(2, 15);
-    addMessage({
-      role: "assistant",
-      type: "loading",
-      content: "",
-    });
-
-    try {
-      // Get the LATEST state to avoid stale closure issues
-      const latestState = useStore.getState();
-      const latestImage = latestState.currentImage;
-      const latestMask = latestState.activeMask;
-      
-      const response = await fetch(`${API_BASE_URL}/api/chat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          message: userMessage,
-          currentImage: latestImage,
-          activeMask: latestMask?.imageData || null,
-          history: messages.slice(-10).map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to get response from server");
-      }
-
-      const data = await response.json();
-
-      const lastMsg = useStore.getState().messages.find(
-        (m) => m.type === "loading"
-      );
-      if (lastMsg) {
-        updateMessage(lastMsg.id, {
-          type: "text",
-          content: data.message,
-          enhancedPrompt: data.enhancedPrompt,
-        });
-      }
-
-      // Always clear mask first to prevent stale masks
-      setActiveMask(null);
-      
-      if (data.imageUrl) {
-        // Edit succeeded - update image
-        setCurrentImage(data.imageUrl, data.dimensions);
-      }
-    } catch (error) {
-      const lastMsg = useStore.getState().messages.find(
-        (m) => m.type === "loading"
-      );
-      if (lastMsg) {
-        updateMessage(lastMsg.id, {
-          type: "error",
-          content:
-            error instanceof Error
-              ? error.message
-              : "An unexpected error occurred. Please try again.",
-        });
-      }
-    } finally {
-      setIsSubmitting(false);
-      setLoading(false);
-    }
+    await runChatTurn({ message });
   };
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith("image/")) {
-      addMessage({
-        role: "assistant",
-        type: "error",
-        content: "Please upload a valid image file.",
-      });
-      return;
-    }
-
-    setIsSubmitting(true);
-    setLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const base64 = reader.result as string;
-
-      addMessage({
-        role: "user",
-        type: "image",
-        content: "Uploaded an image",
-        imageUrl: base64,
-      });
-
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/upload`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            image: base64,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error("Failed to upload image");
-        }
-
-        const data = await response.json();
-        setCurrentImage(data.imageUrl, data.dimensions);
-
-        addMessage({
-          role: "assistant",
-          type: "text",
-          content:
-            "I've loaded your image. You can click on any part of it to select an area, or describe what changes you'd like to make.",
-        });
-      } catch (error) {
-        addMessage({
-          role: "assistant",
-          type: "error",
-          content:
-            error instanceof Error
-              ? error.message
-              : "Failed to process the uploaded image.",
-        });
-      } finally {
-        setIsSubmitting(false);
-        setLoading(false);
-      }
-    };
-
-    reader.readAsDataURL(file);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSubmit(e);
+      submit();
     }
   };
+
+  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) await uploadAndUse(file);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const suggestions = asset ? SUGGESTIONS_EDIT : SUGGESTIONS_NEW;
+  const placeholder = asset
+    ? selection.mask || selection.points.length > 0 || selection.box
+      ? "Describe the change for the selection…"
+      : "Describe an edit, or click an object on the canvas to select it"
+    : "Describe an image to generate…";
 
   return (
     <div className="flex flex-col h-full">
-      {/* Chat Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center px-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-studio-accent to-purple-500 flex items-center justify-center mb-4">
-              <ImagePlus className="w-8 h-8 text-white" />
-            </div>
-            <h2 className="text-lg font-medium text-studio-text mb-2">
-              Welcome to AI Image Studio
-            </h2>
-            <p className="text-sm text-studio-text-muted max-w-xs">
-              Describe what you want to create, or upload an image to start
-              editing. I'll help bring your vision to life.
-            </p>
-            <div className="mt-6 space-y-2 text-xs text-studio-text-muted">
-              <p>Try saying:</p>
-              <div className="space-y-1">
-                <p className="px-3 py-1.5 bg-studio-border rounded-full">
-                  "A cyberpunk cityscape at night"
-                </p>
-                <p className="px-3 py-1.5 bg-studio-border rounded-full">
-                  "A cozy cabin in a snowy forest"
-                </p>
-              </div>
-            </div>
-          </div>
+          <EmptyState onPick={submit} suggestions={suggestions} />
         ) : (
-          messages.map((message) => (
-            <MessageBubble key={message.id} message={message} />
-          ))
+          messages.map((m) => <MessageBubble key={m.id} message={m} />)
         )}
-        <div ref={messagesEndRef} />
+        <div ref={endRef} />
       </div>
 
-      {/* Input Area */}
-      <div className="flex-shrink-0 p-4 border-t border-studio-border">
-        <form onSubmit={handleSubmit} className="flex items-end gap-2">
-          {/* Image Upload Button */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        className="flex-shrink-0 p-3 border-t border-studio-border"
+      >
+        {messages.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {suggestions.slice(0, 2).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => submit(s)}
+                disabled={isBusy}
+                className="text-[11px] px-2 py-1 rounded-full bg-studio-border text-studio-text-muted hover:text-studio-text hover:bg-studio-border/80 transition-colors"
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-end gap-2">
           <input
-            ref={fileInputRef}
+            ref={fileRef}
             type="file"
             accept="image/*"
-            onChange={handleImageUpload}
+            onChange={onUpload}
             className="hidden"
           />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isSubmitting}
+            onClick={() => fileRef.current?.click()}
+            disabled={isBusy}
+            title="Upload an image"
             className={clsx(
               "flex-shrink-0 p-2.5 rounded-xl transition-colors",
-              isSubmitting
+              isBusy
                 ? "bg-studio-border text-studio-text-muted cursor-not-allowed"
-                : "bg-studio-border text-studio-text-muted hover:text-studio-text hover:bg-studio-border/80"
+                : "bg-studio-border text-studio-text-muted hover:text-studio-text",
             )}
-            title="Upload image"
           >
             <ImagePlus className="w-5 h-5" />
           </button>
 
-          {/* Text Input */}
           <div className="flex-1 relative">
             <textarea
               ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Describe what you want to create..."
-              disabled={isSubmitting}
+              onKeyDown={onKey}
+              placeholder={placeholder}
+              disabled={isBusy}
               rows={1}
               className={clsx(
-                "w-full px-4 py-2.5 pr-12 bg-studio-border rounded-xl resize-none",
+                "w-full px-4 py-2.5 bg-studio-border rounded-xl resize-none",
                 "text-sm text-studio-text placeholder-studio-text-muted",
-                "focus:outline-none focus:ring-2 focus:ring-studio-accent/50",
-                "scrollbar-thin",
-                isSubmitting && "opacity-50 cursor-not-allowed"
+                "focus:outline-none focus:ring-2 focus:ring-studio-accent/50 scrollbar-thin",
+                isBusy && "opacity-60",
               )}
             />
           </div>
 
-          {/* Submit Button */}
           <button
             type="submit"
-            disabled={!input.trim() || isSubmitting}
+            disabled={!input.trim() || isBusy}
             className={clsx(
-              "flex-shrink-0 p-2.5 rounded-xl transition-all",
-              input.trim() && !isSubmitting
+              "flex-shrink-0 p-2.5 rounded-xl transition-colors",
+              input.trim() && !isBusy
                 ? "bg-studio-accent text-white hover:bg-studio-accent-hover"
-                : "bg-studio-border text-studio-text-muted cursor-not-allowed"
+                : "bg-studio-border text-studio-text-muted cursor-not-allowed",
             )}
           >
-            {isSubmitting ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <Send className="w-5 h-5" />
-            )}
+            <Send className="w-5 h-5" />
           </button>
-        </form>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function EmptyState({
+  onPick,
+  suggestions,
+}: {
+  onPick: (s: string) => void;
+  suggestions: string[];
+}) {
+  return (
+    <div className="h-full flex flex-col items-center justify-center text-center px-4">
+      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-studio-accent to-purple-500 flex items-center justify-center mb-3">
+        <Sparkles className="w-7 h-7 text-white" />
+      </div>
+      <h2 className="text-base font-medium text-studio-text mb-1">
+        Generate & edit images with chat
+      </h2>
+      <p className="text-sm text-studio-text-muted max-w-xs">
+        Describe what you want, then click anywhere on the result to refine just that part.
+      </p>
+      <div className="mt-5 space-y-1.5 w-full max-w-xs">
+        {suggestions.map((s) => (
+          <button
+            key={s}
+            onClick={() => onPick(s)}
+            className="w-full text-left px-3 py-2 rounded-lg text-xs text-studio-text-muted hover:text-studio-text bg-studio-border/50 hover:bg-studio-border transition-colors"
+          >
+            {s}
+          </button>
+        ))}
       </div>
     </div>
   );

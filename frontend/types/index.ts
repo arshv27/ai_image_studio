@@ -1,74 +1,79 @@
-export type MessageRole = "user" | "assistant" | "system";
+/**
+ * Shared types between frontend and backend (kept in sync manually).
+ */
 
-export type MessageType = "text" | "image" | "loading" | "error";
+export type Intent = "generate" | "edit_local" | "edit_global" | "chat";
+
+export interface AssetRef {
+  id: string;
+  url: string;
+  width: number;
+  height: number;
+}
+
+export interface TargetBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface Plan {
+  intent: Intent;
+  message: string;
+  prompt: string | null;
+  target_object: string | null;
+  target_box: TargetBox | null;
+  negative_prompt: string | null;
+}
+
+export interface SegmentPoint {
+  x: number; // 0..1
+  y: number; // 0..1
+  positive: boolean;
+}
+
+export interface MaskBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MaskResult {
+  mask: string;     // data URL — binary mask (white = selected)
+  overlay: string;  // data URL — colored RGBA overlay for canvas
+  bounds: MaskBounds | null;
+  width: number;
+  height: number;
+}
+
+/** Local-only state — what the canvas is currently selecting. */
+export interface Selection {
+  points: SegmentPoint[];
+  box: TargetBox | null;
+  mask: MaskResult | null;
+}
+
+export type MessageRole = "user" | "assistant";
+
+export type MessageKind = "text" | "image" | "loading" | "error" | "system";
 
 export interface Message {
   id: string;
   role: MessageRole;
-  type: MessageType;
+  kind: MessageKind;
   content: string;
   imageUrl?: string;
-  enhancedPrompt?: string;
-  timestamp: Date;
+  prompt?: string;            // the prompt actually sent to the model, if any
+  timestamp: number;
 }
 
-export interface HistoryItem {
+/** One step in the editing timeline. */
+export interface HistoryEntry {
   id: string;
-  imageUrl: string;
+  asset: AssetRef;
   prompt?: string;
-  timestamp: Date;
-}
-
-export interface MaskData {
-  imageData: string;
-  bounds: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
-}
-
-export interface ClickCoordinates {
-  x: number;
-  y: number;
-  normalizedX: number;
-  normalizedY: number;
-}
-
-export type Intent = "generate" | "global_edit" | "local_edit" | "chat" | "unknown";
-
-export interface IntentResponse {
-  intent: Intent;
-  rawPrompt: string;
-  enhancedPrompt?: string;
-  targetObject?: string;
-}
-
-export interface ImageDimensions {
-  width: number;
-  height: number;
-  originalWidth: number;
-  originalHeight: number;
-}
-
-export interface AppState {
-  messages: Message[];
-  currentImage: string | null;
-  currentImageDimensions: ImageDimensions | null;
-  history: HistoryItem[];
-  activeMask: MaskData | null;
-  isLoading: boolean;
-  error: string | null;
-
-  addMessage: (message: Omit<Message, "id" | "timestamp">) => void;
-  updateMessage: (id: string, updates: Partial<Message>) => void;
-  removeMessage: (id: string) => void;
-  setCurrentImage: (imageUrl: string | null, dimensions?: ImageDimensions) => void;
-  addToHistory: (imageUrl: string, prompt?: string) => void;
-  setHistoryImage: (id: string) => void;
-  setActiveMask: (mask: MaskData | null) => void;
-  setLoading: (loading: boolean) => void;
-  setError: (error: string | null) => void;
-  clearChat: () => void;
+  intent?: Intent;
+  timestamp: number;
 }
